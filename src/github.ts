@@ -49,6 +49,28 @@ function chapterTitle(name: string) {
   return name.replace(/\.(md|txt)$/i, '').replace(/^\d+[. _-]*/, '')
 }
 
+const translit: Record<string, string> = {
+  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'zh', з: 'z', и: 'i', й: 'y',
+  к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f',
+  х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
+}
+
+function frameworkSlug(value: string) {
+  const latin = Array.from(value.toLowerCase()).map((char) => translit[char] ?? char).join('')
+  return latin
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .replace(/-+/g, '-') || 'chapter'
+}
+
+function frameworkChapterName(input: string) {
+  const withoutExtension = input.replace(/\.(md|txt)$/i, '').trim()
+  const numberMatch = withoutExtension.match(/^0*(\d+)(?:[. _-]+)?(.*)$/)
+  const number = numberMatch ? Number(numberMatch[1]) : 1
+  const title = (numberMatch?.[2] || withoutExtension).trim() || `chapter-${number}`
+  return `${String(number).padStart(2, '0')}-${frameworkSlug(title)}.txt`
+}
+
 export async function discoverProjects(octokit: Octokit): Promise<Project[]> {
   const { data: repos } = await octokit.repos.listForAuthenticatedUser({
     per_page: 100,
@@ -115,9 +137,10 @@ export async function saveChapter(octokit: Octokit, project: Project, chapter: C
 }
 
 export async function createChapter(octokit: Octokit, project: Project, name: string, content = ''): Promise<Chapter> {
-  const path = `manuscript/chapters/${name}`
-  const response = await octokit.repos.createOrUpdateFileContents({ owner: project.owner, repo: project.repo, path, message: `write: add ${name}`, content: encodeBase64Utf8(content) })
-  return { path, name, title: chapterTitle(name), sha: response.data.content?.sha || '', content }
+  const frameworkName = frameworkChapterName(name)
+  const path = `manuscript/chapters/${frameworkName}`
+  const response = await octokit.repos.createOrUpdateFileContents({ owner: project.owner, repo: project.repo, path, message: `write: add ${frameworkName}`, content: encodeBase64Utf8(content) })
+  return { path, name: frameworkName, title: chapterTitle(frameworkName), sha: response.data.content?.sha || '', content }
 }
 
 export async function renameChapter(octokit: Octokit, project: Project, chapter: Chapter, newName: string): Promise<Chapter> {
