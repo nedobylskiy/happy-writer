@@ -54,6 +54,7 @@ export default function App() {
   const [countdown, setCountdown] = useState<number | null>(null)
   const [drawer, setDrawer] = useState(false)
   const [manualRepo, setManualRepo] = useState('')
+  const [online, setOnline] = useState(navigator.onLine)
   const touchStart = useRef<{ x: number; y: number } | null>(null)
 
   useEffect(() => {
@@ -61,6 +62,17 @@ export default function App() {
     document.documentElement.style.colorScheme = theme
     storage.setTheme(theme)
   }, [theme])
+
+  useEffect(() => {
+    const handleOnline = () => setOnline(true)
+    const handleOffline = () => setOnline(false)
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [])
 
   useEffect(() => {
     storage.setAutoSync(autoSync)
@@ -87,6 +99,10 @@ export default function App() {
       const found = await discoverProjects(octokit)
       setProjects(found)
       storage.setProjects(found.map((item) => item.fullName))
+      for (const item of found) {
+        const cached = storage.getBookCache(item.fullName)
+        if (cached) storage.setBookCache({ ...cached, project: item })
+      }
     } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось получить проекты') }
     finally { setBusy(false) }
   }
@@ -97,9 +113,18 @@ export default function App() {
     if (!cached.length) { void refreshProjects(); return }
     let cancelled = false
     setBusy(true)
-    Promise.allSettled(cached.map((name) => loadProject(octokit, name))).then((results) => {
+    Promise.all(cached.map(async (name) => {
+      try {
+        const loaded = await loadProject(octokit, name)
+        const bookCache = storage.getBookCache(name)
+        if (bookCache) storage.setBookCache({ ...bookCache, project: loaded })
+        return loaded
+      } catch {
+        return storage.getBookCache(name)?.project || null
+      }
+    })).then((results) => {
       if (cancelled) return
-      setProjects(results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []))
+      setProjects(results.filter((item): item is Project => Boolean(item)))
       setBusy(false)
     })
     return () => { cancelled = true }
@@ -108,15 +133,12 @@ export default function App() {
   const openProject = async (selected: Project) => {
     if (!octokit) return
     setBusy(true); setError('')
-    try {
-      const [remote, editedRemote] = await Promise.all([
-        loadChapters(octokit, selected),
-        loadEditedChapters(octokit, selected),
-      ])
+
+    const activate = (remote: Chapter[], editedRemote: Chapter[], cachedMode = false) => {
       const mergeLocal = (chapter: Chapter) => {
         const local = storage.getDraft(selected.fullName, chapter.path)
-        if (local?.dirty) return { ...chapter, content: local.content }
-        storage.setDraft(selected.fullName, chapter.path, { content: chapter.content, baseSha: chapter.sha, dirty: false, updatedAt: Date.now() })
+        if (local && (cachedMode || local.dirty)) return { ...chapter, content: local.content, sha: local.baseSha || chapter.sha }
+        if (!cachedMode) storage.setDraft(selected.fullName, chapter.path, { content: chapter.content, baseSha: chapter.sha, dirty: false, updatedAt: Date.now() })
         return chapter
       }
       const merged = remote.map(mergeLocal)
@@ -124,7 +146,7 @@ export default function App() {
       const all = [...merged, ...mergedEdited]
       const rememberedPath = storage.getLastChapter(selected.fullName)
       const remembered = all.find((chapter) => chapter.path === rememberedPath)
-      const initial = remembered || merged[merged.length - 1] || null
+      const initial = remembered || merged[merged.length - 1] || mergedEdited[mergedEdited.length - 1] || null
       const initialDirty = storage.getDraft(selected.fullName, initial?.path || '')?.dirty
       setProject(selected)
       setChapters(merged)
@@ -132,10 +154,25 @@ export default function App() {
       setActivePath(initial?.path || '')
       setContent(initial?.content || '')
       setSync(initialDirty ? 'local' : 'idle')
-      setCountdown(initialDirty && autoSync ? 60 : null)
+      setCountdown(initialDirty && autoSync && online ? 60 : null)
       storage.setLastChapter(selected.fullName, initial?.path || '')
-    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось открыть книгу') }
-    finally { setBusy(false) }
+    }
+
+    try {
+      const [remote, editedRemote] = await Promise.all([
+        loadChapters(octokit, selected),
+        loadEditedChapters(octokit, selected),
+      ])
+      storage.setBookCache({ project: selected, chapters: remote, editedChapters: editedRemote, updatedAt: Date.now() })
+      activate(remote, editedRemote)
+    } catch (e) {
+      const cached = storage.getBookCache(selected.fullName)
+      if (cached) {
+        activate(cached.chapters, cached.editedChapters, true)
+      } else {
+        setError(e instanceof Error ? e.message : 'Не удалось открыть книгу')
+      }
+    } finally { setBusy(false) }
   }
 
   useEffect(() => {
@@ -178,14 +215,14 @@ export default function App() {
     setContent(local?.content ?? chapter.content)
     setDrawer(false)
     setSync(local?.dirty ? 'local' : 'idle')
-    setCountdown(local?.dirty && autoSync ? 60 : null)
+    setCountdown(local?.dirty && autoSync && online ? 60 : null)
   }
 
   const edit = (next: string) => {
     if (!project || !activeChapter) return
     setContent(next)
     setSync('local')
-    setCountdown(autoSync ? 60 : null)
+    setCountdown(autoSync && online ? 60 : null)
     storage.setDraft(project.fullName, activeChapter.path, { content: next, baseSha: activeChapter.sha, dirty: true, updatedAt: Date.now() })
     const updated = { ...activeChapter, content: next }
     updateChapterState(updated)
@@ -201,7 +238,7 @@ export default function App() {
         const local = storage.getDraft(project.fullName, activeChapter.path)
         if (remote.sha !== activeChapter.sha && local?.dirty) {
           setSync('local')
-          setCountdown(autoSync ? 60 : null)
+          setCountdown(autoSync && online ? 60 : null)
           setError('В GitHub есть более новая версия этой главы. Локальный текст не отправлен, чтобы не перезаписать чужие изменения.')
           return
         }
@@ -251,7 +288,7 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!autoSync || !octokit || !project || !activeChapter || sync !== 'local') {
+    if (!online || !autoSync || !octokit || !project || !activeChapter || sync !== 'local') {
       setCountdown(null)
       return
     }
@@ -266,7 +303,7 @@ export default function App() {
       }
     }, 250)
     return () => window.clearInterval(interval)
-  }, [content, sync, autoSync, octokit, project, activePath])
+  }, [content, sync, autoSync, online, octokit, project, activePath])
 
   const addChapter = async () => {
     if (!octokit || !project) return
