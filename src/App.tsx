@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BookOpen, ChevronLeft, Cloud, CloudOff, FilePenLine, LogOut, Menu, Moon, Pencil, Plus, RefreshCw, Search, Sun, Trash2 } from 'lucide-react'
 import { BookEditor } from './BookEditor'
-import { Chapter, createChapter, createGithub, deleteChapter, discoverProjects, loadChapter, loadChapters, loadEditedChapters, loadProject, Project, renameChapter, saveChapter } from './github'
+import { Chapter, createChapter, createGithub, createLocalChapter, deleteChapter, discoverProjects, loadChapter, loadChapters, loadEditedChapters, loadProject, Project, renameChapter, saveChapter } from './github'
 import { storage } from './storage'
 
 type SyncState = 'idle' | 'local' | 'syncing' | 'synced' | 'error'
@@ -233,7 +233,7 @@ export default function App() {
     setSync('syncing'); setCountdown(null); setError('')
     try {
       let current = activeChapter
-      if (checkRemote) {
+      if (checkRemote && activeChapter.sha) {
         const remote = await loadChapter(octokit, project, activeChapter.path)
         const local = storage.getDraft(project.fullName, activeChapter.path)
         if (remote.sha !== activeChapter.sha && local?.dirty) {
@@ -309,14 +309,39 @@ export default function App() {
     if (!octokit || !project) return
     const name = window.prompt('Имя файла новой главы', nextChapterName(chapters))?.trim()
     if (!name) return
-    setBusy(true)
+    setBusy(true); setError('')
     try {
-      const chapter = await createChapter(octokit, project, normalizeChapterName(name), '')
+      let chapter: Chapter
+      let dirty = false
+      if (online) {
+        try {
+          chapter = await createChapter(octokit, project, normalizeChapterName(name), '')
+        } catch {
+          chapter = createLocalChapter(normalizeChapterName(name), '')
+          dirty = true
+        }
+      } else {
+        chapter = createLocalChapter(normalizeChapterName(name), '')
+        dirty = true
+      }
+
+      if (chapters.some((item) => item.path === chapter.path)) throw new Error('Глава с таким именем уже существует')
       const next = [...chapters, chapter].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
       setChapters(next)
-      storage.setDraft(project.fullName, chapter.path, { content: '', baseSha: chapter.sha, dirty: false, updatedAt: Date.now() })
+      storage.setDraft(project.fullName, chapter.path, { content: '', baseSha: chapter.sha, dirty, updatedAt: Date.now() })
+      const cached = storage.getBookCache(project.fullName)
+      storage.setBookCache({
+        project,
+        chapters: next,
+        editedChapters: cached?.editedChapters ?? editedChapters,
+        updatedAt: Date.now(),
+      })
       storage.setLastChapter(project.fullName, chapter.path)
       selectChapter(chapter)
+      if (dirty) {
+        setSync('local')
+        setCountdown(online && autoSync ? 60 : null)
+      }
     } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось создать главу') }
     finally { setBusy(false) }
   }
