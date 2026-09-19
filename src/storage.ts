@@ -1,3 +1,5 @@
+import type { Chapter, Project } from './github'
+
 export type Draft = {
   content: string
   baseSha: string
@@ -7,6 +9,13 @@ export type Draft = {
 
 export type Theme = 'light' | 'dark'
 
+export type BookCache = {
+  project: Project
+  chapters: Chapter[]
+  editedChapters: Chapter[]
+  updatedAt: number
+}
+
 const tokenKey = 'happy-writer:github-token'
 const projectKey = 'happy-writer:projects'
 const themeKey = 'happy-writer:theme'
@@ -14,6 +23,7 @@ const autoSyncKey = 'happy-writer:auto-sync'
 const draftKey = (project: string, path: string) => `happy-writer:draft:${project}:${path}`
 const lastChapterKey = (project: string) => `happy-writer:last-chapter:${project}`
 const positionKey = (project: string, path: string) => `happy-writer:position:${project}:${path}`
+const bookCacheKey = (project: string) => `happy-writer:book-cache:${project}`
 
 export const storage = {
   getToken: () => localStorage.getItem(tokenKey) || '',
@@ -22,6 +32,14 @@ export const storage = {
   getProjects: (): string[] => JSON.parse(localStorage.getItem(projectKey) || '[]'),
   setProjects: (projects: string[]) => localStorage.setItem(projectKey, JSON.stringify(projects)),
   getTheme: (): Theme => localStorage.getItem(themeKey) === 'dark' ? 'dark' : 'light',
+  getBookCache(project: string): BookCache | null {
+    const raw = localStorage.getItem(bookCacheKey(project))
+    if (!raw) return null
+    try { return JSON.parse(raw) as BookCache } catch { return null }
+  },
+  setBookCache(cache: BookCache) {
+    localStorage.setItem(bookCacheKey(cache.project.fullName), JSON.stringify(cache))
+  },
   setTheme: (theme: Theme) => localStorage.setItem(themeKey, theme),
   getAutoSync() {
     return localStorage.getItem(autoSyncKey) !== 'false'
