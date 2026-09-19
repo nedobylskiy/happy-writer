@@ -63,7 +63,7 @@ function frameworkSlug(value: string) {
     .replace(/-+/g, '-') || 'chapter'
 }
 
-function frameworkChapterName(input: string) {
+export function frameworkChapterName(input: string) {
   const withoutExtension = input.replace(/\.(md|txt)$/i, '').trim()
   const numberMatch = withoutExtension.match(/^0*(\d+)(?:[. _-]+)?(.*)$/)
   const number = numberMatch ? Number(numberMatch[1]) : 1
@@ -134,6 +134,11 @@ export async function loadEditedChapters(octokit: Octokit, project: Project): Pr
 export async function saveChapter(octokit: Octokit, project: Project, chapter: Chapter, content: string) {
   const response = await octokit.repos.createOrUpdateFileContents({ owner: project.owner, repo: project.repo, path: chapter.path, message: `write: update ${chapter.name}`, content: encodeBase64Utf8(content), sha: chapter.sha || undefined })
   return response.data.content?.sha || chapter.sha
+}
+
+export function createLocalChapter(name: string, content = ''): Chapter {
+  const frameworkName = frameworkChapterName(name)
+  return { path: `manuscript/chapters/${frameworkName}`, name: frameworkName, title: chapterTitle(frameworkName), sha: '', content }
 }
 
 export async function createChapter(octokit: Octokit, project: Project, name: string, content = ''): Promise<Chapter> {
