@@ -53,6 +53,9 @@ function sourceToHtml(source: string) {
 function inlineFromNode(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent || ''
   if (!(node instanceof HTMLElement)) return ''
+  // Mobile contenteditable can occasionally move the scene-break widget inside
+  // a paragraph. Never serialize its visible helper text into the manuscript.
+  if (node.dataset.sceneBreak === 'true' || node.classList.contains('scene-break')) return '\n\n---\n\n'
   const inner = Array.from(node.childNodes).map(inlineFromNode).join('')
   const tag = node.tagName.toLowerCase()
   if (tag === 'strong' || tag === 'b') return `**${inner}**`
@@ -68,7 +71,7 @@ function htmlToSource(root: HTMLElement) {
   for (const node of Array.from(root.childNodes)) {
     if (node.nodeType === Node.TEXT_NODE) { const text = node.textContent?.trim(); if (text) blocks.push(text); continue }
     if (!(node instanceof HTMLElement)) continue
-    if (node.dataset.sceneBreak === 'true') { blocks.push('---'); continue }
+    if (node.dataset.sceneBreak === 'true' || node.classList.contains('scene-break')) { blocks.push('---'); continue }
     if (node.dataset.footnoteDef) {
       const id = node.dataset.footnoteDef
       const parts = Array.from(node.childNodes).slice(1).map(inlineFromNode).join('').trimStart()
@@ -82,7 +85,13 @@ function htmlToSource(root: HTMLElement) {
     const text = Array.from(node.childNodes).map(inlineFromNode).join('')
     if (text.trim()) blocks.push(text)
   }
-  return `${blocks.join('\n\n').trim()}\n`
+  // Repair the old failure mode too: if a browser flattened the non-editable
+  // widget, its UI label used to leak into the source as literal text.
+  const source = blocks.join('\n\n')
+    .replace(/•\s*•\s*•\s*разрыв сцены/gi, '\n\n---\n\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+  return `${source}\n`
 }
 
 type SyncState = 'idle' | 'local' | 'syncing' | 'synced' | 'error'
