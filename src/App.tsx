@@ -212,7 +212,9 @@ export default function App() {
     setActivePath(chapter.path)
     if (project) storage.setLastChapter(project.fullName, chapter.path)
     const local = project ? storage.getDraft(project.fullName, chapter.path) : null
-    setContent(local?.content ?? chapter.content)
+    // A clean draft is only a cache copy and may be older than the chapter
+    // we just fetched from GitHub. Only dirty drafts are authoritative.
+    setContent(local?.dirty ? local.content : chapter.content)
     setDrawer(false)
     setSync(local?.dirty ? 'local' : 'idle')
     setCountdown(local?.dirty && autoSync && online ? 60 : null)
