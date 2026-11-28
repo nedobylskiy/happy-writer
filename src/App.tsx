@@ -225,9 +225,15 @@ export default function App() {
     setContent(next)
     setSync('local')
     setCountdown(autoSync && online ? 60 : null)
-    storage.setDraft(project.fullName, activeChapter.path, { content: next, baseSha: activeChapter.sha, dirty: true, updatedAt: Date.now() })
     const updated = { ...activeChapter, content: next }
     updateChapterState(updated)
+    try {
+      storage.setDraft(project.fullName, activeChapter.path, { content: next, baseSha: activeChapter.sha, dirty: true, updatedAt: Date.now() })
+    } catch {
+      setSync('error')
+      setCountdown(null)
+      setError('Не удалось сохранить черновик в браузере: локальное хранилище недоступно или заполнено. Не закрывайте страницу до сохранения текста в GitHub.')
+    }
   }
 
   const syncCurrentChapter = async (checkRemote = false) => {
